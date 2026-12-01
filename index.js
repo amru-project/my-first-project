@@ -285,6 +285,12 @@ async function handle(sock, m) {
 // ---------- Koneksi WhatsApp ----------
 async function start() {
   const { state, saveCreds } = await useMultiFileAuthState('session')
+
+  // Tanya nomor SEBELUM membuat koneksi, supaya koneksi tidak timeout saat kamu mengetik
+  if (!state.creds.registered && !nomor) {
+    nomor = (await tanya('Masukkan nomor WA (contoh 6281234567890): ')).replace(/\D/g, '')
+  }
+
   const { version } = await fetchLatestBaileysVersion()
 
   const sock = makeWASocket({
@@ -307,7 +313,7 @@ async function start() {
         process.exit(1)
       }
       console.log('🔄 Koneksi putus, menyambung ulang...')
-      start()
+      setTimeout(start, 3000)
     }
   })
 
@@ -330,14 +336,24 @@ async function start() {
 
   // Pairing code (tanpa scan QR)
   if (!sock.authState.creds.registered) {
-    if (!nomor) {
-      nomor = (await tanya('Masukkan nomor WA (contoh 6281234567890): ')).replace(/\D/g, '')
+    let diminta = false
+    const mintaKode = async () => {
+      if (diminta) return
+      diminta = true
+      try {
+        const kode = await sock.requestPairingCode(nomor)
+        console.log(`\n🔑 KODE PAIRING: ${kode.match(/.{1,4}/g).join('-')}`)
+        console.log('WhatsApp → Perangkat tertaut → Tautkan perangkat')
+        console.log('→ "Tautkan dengan nomor telepon saja" → masukkan kode di atas.\n')
+      } catch (e) {
+        console.error('Gagal meminta kode pairing:', e.message)
+      }
     }
-    await new Promise((r) => setTimeout(r, 3000))
-    const kode = await sock.requestPairingCode(nomor)
-    console.log(`\n🔑 KODE PAIRING: ${kode.match(/.{1,4}/g).join('-')}`)
-    console.log('WhatsApp → Perangkat tertaut → Tautkan perangkat')
-    console.log('→ "Tautkan dengan nomor telepon saja" → masukkan kode di atas.\n')
+    // Minta kode begitu server WhatsApp siap (event qr), cadangan: setelah 6 detik
+    sock.ev.on('connection.update', ({ qr }) => {
+      if (qr) mintaKode()
+    })
+    setTimeout(mintaKode, 6000)
   }
 }
 
